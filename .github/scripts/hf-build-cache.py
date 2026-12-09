@@ -18,10 +18,10 @@ BUCKET = 'WaveCut/ninfer-cache'
 ROOT = 'github-actions/v2/iamwavecut/ninfer-all'
 # Retention owns both areas; archive-linux-artifact.py writes the second one.
 AREAS = {'github-actions': ROOT, 'native-artifacts': 'native-artifacts/v2/iamwavecut/ninfer-all'}
-MASTER = 'refs/heads/master'
+MASTER = 'refs/heads/unified/main'
 MANIFEST = 'snapshot.json'
 STALE_SECONDS = 3 * 24 * 3600
-# A merged branch's snapshots seed master's first build of the merge, which can wait in the queue.
+# A merged branch's snapshots seed unified/main's first build of the merge, which can wait in the queue.
 MERGED_SECONDS = 24 * 3600
 MERGE_SUBJECT = re.compile(r'Merge pull request #\d+ from ([^/\s]+)/(\S+)$')
 
@@ -245,9 +245,9 @@ def fetch(api, base, item, directory, work, over=None):
 
 
 def restore(api, directory, family, ref, required=False, fallback_families=(), extra_refs=(), over=None):
-    """Unpack the family's snapshot of the branch, or else of master, then those of extra_refs.
+    """Unpack the family's snapshot of the branch, or else of unified/main, then those of extra_refs.
 
-    An extra ref is a branch whose objects this build can reuse, such as the one master merged.
+    An extra ref is a branch whose objects this build can reuse, such as the one unified/main merged.
     Its snapshot is optional; where it holds the same file as the first, the newer copy stays."""
     directory.mkdir(parents=True, exist_ok=True)
     had_snapshots = restored = False
@@ -291,7 +291,7 @@ def prune(api, live_refs, dry_run=False, now=None):
 
     Each area holds <branch key>/<family or artifact kind>/ slots. A branch's artifact backups go
     once the branch is merged or deleted, its compiler caches MERGED_SECONDS after their last write
-    then, and both STALE_SECONDS after the branch's last write. On a kept branch, master
+    then, and both STALE_SECONDS after the branch's last write. On a kept branch, unified/main
     included, a slot goes once it lags the branch's newest write by STALE_SECONDS: renamed
     families and retired Toolkits receive no writes. Earlier layouts of an area go STALE_SECONDS
     after their last writer.
@@ -322,7 +322,7 @@ def prune(api, live_refs, dry_run=False, now=None):
         if name is None:
             reason = 'earlier-layout' if latest < now - STALE_SECONDS else None
         elif key not in live:
-            # Compiler caches of a merged branch seed master's build of the merge; backups do not.
+            # Compiler caches of a merged branch seed unified/main's build of the merge; backups do not.
             reason = 'merged-or-deleted-branch' if root != ROOT or latest < now - MERGED_SECONDS else None
         elif key != ref_key(MASTER) and latest < now - STALE_SECONDS:
             reason = 'idle-branch'
@@ -351,7 +351,7 @@ def head_merged_branch():
     import subprocess
     result = subprocess.run(['git', 'log', '-1', '--format=%s'], capture_output=True, text=True)
     if result.returncode:
-        # Without the merged branch, master's first build of a merge starts from its older snapshot.
+        # Without the merged branch, unified/main's first build of a merge starts from its older snapshot.
         error = (result.stderr.strip().splitlines() or [f'exit {result.returncode}'])[0]
         print(f'::warning::Cannot read the head commit for its merged branch: {error}', flush=True)
         return None
@@ -373,7 +373,7 @@ def require_cache_writer(family, ref):
     """Reject writes from other jobs, other branches and retired recovery workflows.
 
     Native release and the Linux bootstrap write the native families. CI writes only its own family,
-    for the branch it builds: master, a ci/ branch, or a pull request's head branch. A pull request
+    for the branch it builds: unified/main, a ci/ branch, or a pull request's head branch. A pull request
     from a fork receives no bucket credential."""
     workflow = os.environ.get('GITHUB_WORKFLOW_REF', '').split('@')[0]
     if workflow == 'iamwavecut/ninfer-all/.github/workflows/ci.yml':
@@ -398,10 +398,10 @@ def require_cache_writer(family, ref):
 
 
 def require_retention_job():
-    """Only master's retention workflow deletes shared state; a maintainer may run it locally."""
+    """Only unified/main's retention workflow deletes shared state; a maintainer may run it locally."""
     if os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_WORKFLOW_REF') != \
-            'iamwavecut/ninfer-all/.github/workflows/build-cache-retention.yml@refs/heads/master':
-        raise ValueError('Only the master retention workflow may delete shared caches')
+            f'{os.environ.get("GITHUB_REPOSITORY", "")}/.github/workflows/build-cache-retention.yml@{MASTER}':
+        raise ValueError('Only the unified/main retention workflow may delete shared caches')
 
 
 def main():
@@ -422,7 +422,7 @@ def main():
     reader.add_argument('--also-ref', action='append', default=[],
                         help='Also unpack this branch\'s snapshot of the family when it has one')
     reader.add_argument('--merged-branch', action='store_true',
-                        help='On master, also unpack the snapshot of the branch the head commit merged')
+                        help='On unified/main, also unpack the snapshot of the branch the head commit merged')
     reader.add_argument('--baseline', type=Path,
                         help='Afterwards record the cache files, for a save with --exclude-baseline')
     reader.add_argument('--over-baseline', type=Path,
@@ -433,7 +433,7 @@ def main():
     need.add_argument('--required', action='store_true')
     cleaner = actions.add_parser('prune', help='Delete caches and backups that no current build reads')
     cleaner.add_argument('--live-refs', type=Path, required=True,
-                         help='File naming one unmerged branch ref per line; master is always kept')
+                         help='File naming one unmerged branch ref per line; unified/main is always kept')
     cleaner.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     optional = args.action == 'restore' and args.optional

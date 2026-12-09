@@ -172,11 +172,11 @@ class CheckpointTests(unittest.TestCase):
             CACHE.save(self.bucket, self.source, self.family, self.ref)
         self.assertEqual(self.restored(), 'first')
 
-    def test_other_branch_cannot_supply_objects_but_master_can(self):
+    def test_other_branch_cannot_supply_objects_but_unified_main_can(self):
         self.save('private branch')
         target = self.root / 'other'
         self.assertFalse(CACHE.restore(self.bucket, target, self.family, 'refs/heads/other'))
-        CACHE.save(self.bucket, self.source, self.family, 'refs/heads/master')
+        CACHE.save(self.bucket, self.source, self.family, 'refs/heads/unified/main')
         self.assertTrue(CACHE.restore(self.bucket, target, self.family, 'refs/heads/other'))
 
     def test_unsafe_members_are_rejected_before_extracting_any_files(self):
@@ -282,33 +282,33 @@ class CheckpointTests(unittest.TestCase):
         self.assertTrue(CACHE.restore(self.bucket, target, self.family, self.ref, required=True))
         self.assertEqual(list(target.iterdir()), [])
 
-    def test_extra_ref_adds_a_merged_branch_snapshot_to_master(self):
+    def test_extra_ref_adds_a_merged_branch_snapshot_to_unified_main(self):
         manifest = self.source / 'manifest'
-        manifest.write_text('master headers')
+        manifest.write_text('unified/main headers')
         os.utime(manifest, (1000, 1000))
-        CACHE.save(self.bucket, self.source, self.family, 'refs/heads/master')
+        CACHE.save(self.bucket, self.source, self.family, 'refs/heads/unified/main')
         branch = self.root / 'branch'
         branch.mkdir()
-        (branch / 'manifest').write_text('master and branch headers')
+        (branch / 'manifest').write_text('unified/main and branch headers')
         os.utime(branch / 'manifest', (2000, 2000))
         (branch / 'branch-result').write_text('object the branch compiled')
         CACHE.save(self.bucket, branch, self.family, 'refs/heads/dev/merged')
-        target = self.root / 'master-build'
-        self.assertTrue(CACHE.restore(self.bucket, target, self.family, 'refs/heads/master',
+        target = self.root / 'unified-main-build'
+        self.assertTrue(CACHE.restore(self.bucket, target, self.family, 'refs/heads/unified/main',
                                       extra_refs=['refs/heads/dev/merged', 'refs/heads/dev/absent']))
-        self.assertEqual((target / 'manifest').read_text(), 'master and branch headers')
+        self.assertEqual((target / 'manifest').read_text(), 'unified/main and branch headers')
         self.assertEqual((target / 'branch-result').read_text(), 'object the branch compiled')
         cold = self.root / 'cold'
-        self.assertTrue(CACHE.restore(self.bucket, cold, 'other-family', 'refs/heads/master',
+        self.assertTrue(CACHE.restore(self.bucket, cold, 'other-family', 'refs/heads/unified/main',
                                       extra_refs=['refs/heads/dev/absent']) is False)
 
     def test_merged_branch_comes_only_from_this_repository_merge_subject(self):
         repository = 'iamwavecut/ninfer-all'
         self.assertEqual(CACHE.merged_branch('Merge pull request #330 from iamwavecut/dev/launch-config', repository),
                          'refs/heads/dev/launch-config')
-        for subject in ('Merge pull request #155 from witherhoard99/master',
+        for subject in ('Merge pull request #155 from witherhoard99/unified/main',
                         'fix(launcher): name the missing backend files',
-                        'Merge branch master into dev/x'):
+                        'Merge branch unified/main into dev/x'):
             with self.subTest(subject=subject):
                 self.assertIsNone(CACHE.merged_branch(subject, repository))
 
@@ -358,44 +358,44 @@ class RetentionTests(unittest.TestCase):
     def test_merged_deleted_and_idle_branches_lose_their_caches(self):
         self.save('linux', 'refs/heads/idle')
         self.advance(4)
-        for ref in ('refs/heads/master', 'refs/heads/live', 'refs/heads/merged'):
+        for ref in ('refs/heads/unified/main', 'refs/heads/live', 'refs/heads/merged'):
             self.save('linux', ref)
         self.prune('refs/heads/live', 'refs/heads/idle')
-        self.assertTrue(self.kept('linux', 'refs/heads/master'))
+        self.assertTrue(self.kept('linux', 'refs/heads/unified/main'))
         self.assertTrue(self.kept('linux', 'refs/heads/live'))
         # Master's first build of the merge reads the merged branch's snapshot.
         self.assertTrue(self.kept('linux', 'refs/heads/merged'))
         self.assertFalse(self.kept('linux', 'refs/heads/idle'))
         self.advance(1.1)
-        self.save('linux', 'refs/heads/master')
+        self.save('linux', 'refs/heads/unified/main')
         self.prune('refs/heads/live')
         self.assertFalse(self.kept('linux', 'refs/heads/merged'))
         self.assertTrue(self.kept('linux', 'refs/heads/live'))
 
     def test_family_without_writes_is_retired_only_while_its_branch_keeps_building(self):
-        self.save('linux-host-v2', 'refs/heads/master')
-        self.save('windows', 'refs/heads/master')
+        self.save('linux-host-v2', 'refs/heads/unified/main')
+        self.save('windows', 'refs/heads/unified/main')
         self.advance(10)
         self.prune()
-        self.assertTrue(self.kept('linux-host-v2', 'refs/heads/master'))
-        self.save('linux-shared-v1', 'refs/heads/master')
+        self.assertTrue(self.kept('linux-host-v2', 'refs/heads/unified/main'))
+        self.save('linux-shared-v1', 'refs/heads/unified/main')
         self.prune()
-        self.assertFalse(self.kept('linux-host-v2', 'refs/heads/master'))
-        self.assertFalse(self.kept('windows', 'refs/heads/master'))
-        self.assertTrue(self.kept('linux-shared-v1', 'refs/heads/master'))
+        self.assertFalse(self.kept('linux-host-v2', 'refs/heads/unified/main'))
+        self.assertFalse(self.kept('windows', 'refs/heads/unified/main'))
+        self.assertTrue(self.kept('linux-shared-v1', 'refs/heads/unified/main'))
 
     def test_earlier_layouts_and_branch_backups_are_removed(self):
         self.bucket.write('github-actions/v1/iamwavecut/ninfer-all/0123/linux/0.tar', b'old layout')
         backup = f"{CACHE.AREAS['native-artifacts']}/{CACHE.ref_key('refs/heads/merged')}/ninfer-linux-x64-cuda13.4/7/COMPLETE.json"
         self.bucket.write(backup, b'{}')
-        self.save('linux', 'refs/heads/master')
+        self.save('linux', 'refs/heads/unified/main')
         self.prune()
         self.assertNotIn(backup, self.bucket.files)
         self.assertIn('github-actions/v1/iamwavecut/ninfer-all/0123/linux/0.tar', self.bucket.files)
         self.advance(4)
         self.prune()
         self.assertNotIn('github-actions/v1/iamwavecut/ninfer-all/0123/linux/0.tar', self.bucket.files)
-        self.assertTrue(self.kept('linux', 'refs/heads/master'))
+        self.assertTrue(self.kept('linux', 'refs/heads/unified/main'))
 
     def test_dry_run_deletes_nothing(self):
         self.save('linux', 'refs/heads/merged')
@@ -411,66 +411,69 @@ class RetentionTests(unittest.TestCase):
         spec.loader.exec_module(backup)
         self.assertEqual(backup.ROOT, CACHE.AREAS['native-artifacts'])
 
-    def test_only_master_retention_workflow_deletes_in_actions(self):
+    def test_only_unified_main_retention_workflow_deletes_in_actions(self):
         workflow = 'iamwavecut/ninfer-all/.github/workflows/build-cache-retention.yml'
-        with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=workflow + '@refs/heads/master'):
+        env = dict(GITHUB_ACTIONS='true', GITHUB_REPOSITORY='iamwavecut/ninfer-all')
+        with patch.dict(os.environ, env, clear=True), \
+                patch.dict(os.environ, {'GITHUB_WORKFLOW_REF': workflow + '@refs/heads/unified/main'}):
             CACHE.require_retention_job()
         for ref in (workflow + '@refs/heads/other',
-                    'iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/heads/master'):
-            with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=ref), \
+                    'iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/heads/unified/main'):
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.dict(os.environ, {'GITHUB_WORKFLOW_REF': ref}), \
                     self.assertRaises(ValueError):
                 CACHE.require_retention_job()
 
 
 class CacheOwnershipTests(unittest.TestCase):
     def setUp(self):
-        self.env = dict(GITHUB_REF='refs/heads/master', GITHUB_RUN_ID='200',
+        self.env = dict(GITHUB_REF='refs/heads/unified/main', GITHUB_RUN_ID='200',
                         GITHUB_JOB='linux', GITHUB_EVENT_NAME='push',
-                        GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/native-release.yml@refs/heads/master')
+                        GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/native-release.yml@refs/heads/unified/main')
 
     def test_only_native_builds_can_write_their_own_families(self):
         with patch.dict(os.environ, self.env, clear=True):
-            CACHE.require_cache_writer('native-linux-cuda-13.4.3', 'refs/heads/master')
+            CACHE.require_cache_writer('native-linux-cuda-13.4.3', 'refs/heads/unified/main')
             for override in (dict(GITHUB_JOB='cuda'), dict(GITHUB_EVENT_NAME='pull_request'),
-                             dict(GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/heads/master')):
+                             dict(GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/heads/unified/main')):
                 with patch.dict(os.environ, override), self.assertRaises(ValueError):
-                    CACHE.require_cache_writer('native-linux-cuda-13.4.3', 'refs/heads/master')
+                    CACHE.require_cache_writer('native-linux-cuda-13.4.3', 'refs/heads/unified/main')
             with self.assertRaises(ValueError):
-                CACHE.require_cache_writer('native-windows-cuda-13.4.3', 'refs/heads/master')
+                CACHE.require_cache_writer('native-windows-cuda-13.4.3', 'refs/heads/unified/main')
             with patch.dict(os.environ, GITHUB_JOB='windows'):
-                CACHE.require_cache_writer('vcpkg-baseline', 'refs/heads/master')
+                CACHE.require_cache_writer('vcpkg-baseline', 'refs/heads/unified/main')
 
     def test_ci_writes_only_its_own_family_for_the_branch_it_builds(self):
         env = dict(self.env, GITHUB_JOB='cuda',
-                   GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/heads/master')
+                   GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/heads/unified/main')
         pull = dict(GITHUB_EVENT_NAME='pull_request', GITHUB_REF='refs/pull/7/merge', GITHUB_HEAD_REF='dev/x',
                     GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/pull/7/merge')
         with patch.dict(os.environ, env, clear=True):
-            CACHE.require_cache_writer('ci-linux-cuda-13.4.3-v1', 'refs/heads/master')
+            CACHE.require_cache_writer('ci-linux-cuda-13.4.3-v1', 'refs/heads/unified/main')
             with patch.dict(os.environ, GITHUB_REF='refs/heads/ci/probe'):
                 CACHE.require_cache_writer('ci-linux-cuda-13.4.3-v1', 'refs/heads/ci/probe')
             # A pull request's run, also one cancelled by the merge, keeps what it compiled for the
-            # head branch, which master's first CI run of the merge then reads.
+            # head branch, which unified/main's first CI run of the merge then reads.
             with patch.dict(os.environ, pull):
                 CACHE.require_cache_writer('ci-linux-cuda-13.4.3-v1', 'refs/heads/dev/x')
             for family, ref, override in (
-                    ('native-linux-cuda-13.4.3-shared-v1', 'refs/heads/master', {}),
+                    ('native-linux-cuda-13.4.3-shared-v1', 'refs/heads/unified/main', {}),
                     ('ci-linux-cuda-13.4.3-v1', 'refs/heads/dev/x', {}),
-                    ('ci-linux-cuda-13.4.3-v1', 'refs/heads/master', pull),
+                    ('ci-linux-cuda-13.4.3-v1', 'refs/heads/unified/main', pull),
                     ('ci-linux-cuda-13.4.3-v1', 'refs/pull/7/merge', pull),
                     ('ci-linux-cuda-13.4.3-v1', 'refs/heads/dev/x', dict(pull, GITHUB_JOB='windows-msvc')),
                     ('ci-linux-cuda-13.4.3-v1', 'refs/heads/dev/x',
                      dict(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/dev/x')),
-                    ('ci-linux-cuda-13.4.3-v1', 'refs/heads/master', dict(GITHUB_JOB='windows-msvc'))):
+                    ('ci-linux-cuda-13.4.3-v1', 'refs/heads/unified/main', dict(GITHUB_JOB='windows-msvc'))):
                 with self.subTest(family=family, ref=ref, override=override), \
                         patch.dict(os.environ, override), self.assertRaises(ValueError):
                     CACHE.require_cache_writer(family, ref)
         with patch.dict(os.environ, self.env, clear=True), self.assertRaises(ValueError):
-            CACHE.require_cache_writer('ci-linux-cuda-13.4.3-v1', 'refs/heads/master')
+            CACHE.require_cache_writer('ci-linux-cuda-13.4.3-v1', 'refs/heads/unified/main')
 
     def test_native_writers_write_only_their_own_branch(self):
         env = dict(self.env, GITHUB_JOB='linux',
-                   GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/native-release.yml@refs/heads/master')
+                   GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/native-release.yml@refs/heads/unified/main')
         with patch.dict(os.environ, env, clear=True):
             CACHE.require_cache_writer('native-linux-cuda-13.4.3-shared-v1', env['GITHUB_REF'])
             with self.assertRaises(ValueError):
@@ -482,7 +485,7 @@ class CacheOwnershipTests(unittest.TestCase):
             (root / 'objects').mkdir()
             (root / 'objects/kept').write_text('local entry')
             command = [sys.executable, SPEC.origin, 'restore', '--directory', str(root / 'objects'),
-                       '--family', 'native-linux-cuda-test', '--source-ref', 'refs/heads/master',
+                       '--family', 'native-linux-cuda-test', '--source-ref', 'refs/heads/unified/main',
                        '--optional', '--baseline', str(root / 'baseline.tsv')]
             env = os.environ | self.env
             env.pop('HF_TOKEN', None)
@@ -509,17 +512,17 @@ class CacheOwnershipTests(unittest.TestCase):
             (source / 'object').write_text('new build')
             bucket = Bucket()
             with patch.dict(os.environ, GITHUB_RUN_ID='200'):
-                CACHE.save(bucket, source, 'native-linux-cuda-test', 'refs/heads/master')
+                CACHE.save(bucket, source, 'native-linux-cuda-test', 'refs/heads/unified/main')
             original = bucket.files.copy()
             (source / 'object').write_text('old rerun')
             with patch.dict(os.environ, GITHUB_RUN_ID='100'):
-                self.assertFalse(CACHE.save(bucket, source, 'native-linux-cuda-test', 'refs/heads/master'))
+                self.assertFalse(CACHE.save(bucket, source, 'native-linux-cuda-test', 'refs/heads/unified/main'))
             self.assertEqual(bucket.files, original)
 
     def test_optional_reader_without_secret_can_start_cold_but_writer_cannot(self):
         with tempfile.TemporaryDirectory() as directory:
             command = [sys.executable, SPEC.origin, 'restore', '--directory', directory,
-                       '--family', 'native-linux-cuda-test', '--source-ref', 'refs/heads/master']
+                       '--family', 'native-linux-cuda-test', '--source-ref', 'refs/heads/unified/main']
             env = os.environ | self.env
             env.pop('HF_TOKEN', None)
             optional = subprocess.run(command + ['--optional'], env=env, capture_output=True, text=True)
@@ -554,13 +557,13 @@ class CacheOwnershipTests(unittest.TestCase):
             (source / 'object').write_text('release object')
             bucket = Bucket()
             family = 'native-linux-cuda-test'
-            CACHE.save(bucket, source, family, 'refs/heads/master')
+            CACHE.save(bucket, source, family, 'refs/heads/unified/main')
             snapshot = bucket.files.copy()
             bucket.bucket_info = lambda *_args: SimpleNamespace(private=True)
             with patch.dict(os.environ, self.env | {'GITHUB_REF': 'refs/pull/1/merge', 'HF_TOKEN': 'test-only'}), \
                     patch.dict(sys.modules, huggingface_hub=SimpleNamespace(HfApi=lambda: bucket)), \
                     patch.object(sys, 'argv', ['cache', 'restore', '--directory', str(root / 'reader'),
-                                              '--family', family, '--source-ref', 'refs/heads/master']):
+                                              '--family', family, '--source-ref', 'refs/heads/unified/main']):
                 CACHE.main()
             self.assertEqual((root / 'reader/object').read_text(), 'release object')
             self.assertEqual(bucket.files, snapshot)
