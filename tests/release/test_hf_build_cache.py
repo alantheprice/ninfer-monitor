@@ -358,44 +358,44 @@ class RetentionTests(unittest.TestCase):
     def test_merged_deleted_and_idle_branches_lose_their_caches(self):
         self.save('linux', 'refs/heads/idle')
         self.advance(4)
-        for ref in ('refs/heads/master', 'refs/heads/live', 'refs/heads/merged'):
+        for ref in ('refs/heads/unified/main', 'refs/heads/live', 'refs/heads/merged'):
             self.save('linux', ref)
         self.prune('refs/heads/live', 'refs/heads/idle')
-        self.assertTrue(self.kept('linux', 'refs/heads/master'))
+        self.assertTrue(self.kept('linux', 'refs/heads/unified/main'))
         self.assertTrue(self.kept('linux', 'refs/heads/live'))
-        # Master's first build of the merge reads the merged branch's snapshot.
+        # unified/main's first build of the merge reads the merged branch's snapshot.
         self.assertTrue(self.kept('linux', 'refs/heads/merged'))
         self.assertFalse(self.kept('linux', 'refs/heads/idle'))
         self.advance(1.1)
-        self.save('linux', 'refs/heads/master')
+        self.save('linux', 'refs/heads/unified/main')
         self.prune('refs/heads/live')
         self.assertFalse(self.kept('linux', 'refs/heads/merged'))
         self.assertTrue(self.kept('linux', 'refs/heads/live'))
 
     def test_family_without_writes_is_retired_only_while_its_branch_keeps_building(self):
-        self.save('linux-host-v2', 'refs/heads/master')
-        self.save('windows', 'refs/heads/master')
+        self.save('linux-host-v2', 'refs/heads/unified/main')
+        self.save('windows', 'refs/heads/unified/main')
         self.advance(10)
         self.prune()
-        self.assertTrue(self.kept('linux-host-v2', 'refs/heads/master'))
-        self.save('linux-shared-v1', 'refs/heads/master')
+        self.assertTrue(self.kept('linux-host-v2', 'refs/heads/unified/main'))
+        self.save('linux-shared-v1', 'refs/heads/unified/main')
         self.prune()
-        self.assertFalse(self.kept('linux-host-v2', 'refs/heads/master'))
-        self.assertFalse(self.kept('windows', 'refs/heads/master'))
-        self.assertTrue(self.kept('linux-shared-v1', 'refs/heads/master'))
+        self.assertFalse(self.kept('linux-host-v2', 'refs/heads/unified/main'))
+        self.assertFalse(self.kept('windows', 'refs/heads/unified/main'))
+        self.assertTrue(self.kept('linux-shared-v1', 'refs/heads/unified/main'))
 
     def test_earlier_layouts_and_branch_backups_are_removed(self):
         self.bucket.write('github-actions/v1/iamwavecut/ninfer-all/0123/linux/0.tar', b'old layout')
         backup = f"{CACHE.AREAS['native-artifacts']}/{CACHE.ref_key('refs/heads/merged')}/ninfer-linux-x64-cuda13.4/7/COMPLETE.json"
         self.bucket.write(backup, b'{}')
-        self.save('linux', 'refs/heads/master')
+        self.save('linux', 'refs/heads/unified/main')
         self.prune()
         self.assertNotIn(backup, self.bucket.files)
         self.assertIn('github-actions/v1/iamwavecut/ninfer-all/0123/linux/0.tar', self.bucket.files)
         self.advance(4)
         self.prune()
         self.assertNotIn('github-actions/v1/iamwavecut/ninfer-all/0123/linux/0.tar', self.bucket.files)
-        self.assertTrue(self.kept('linux', 'refs/heads/master'))
+        self.assertTrue(self.kept('linux', 'refs/heads/unified/main'))
 
     def test_dry_run_deletes_nothing(self):
         self.save('linux', 'refs/heads/merged')
@@ -411,12 +411,12 @@ class RetentionTests(unittest.TestCase):
         spec.loader.exec_module(backup)
         self.assertEqual(backup.ROOT, CACHE.AREAS['native-artifacts'])
 
-    def test_only_master_retention_workflow_deletes_in_actions(self):
+    def test_only_unified_main_retention_workflow_deletes_in_actions(self):
         workflow = 'iamwavecut/ninfer-all/.github/workflows/build-cache-retention.yml'
-        with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=workflow + '@refs/heads/master'):
+        with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=workflow + '@refs/heads/unified/main'):
             CACHE.require_retention_job()
         for ref in (workflow + '@refs/heads/other',
-                    'iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/heads/master'):
+                    'iamwavecut/ninfer-all/.github/workflows/ci.yml@refs/heads/unified/main'):
             with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=ref), \
                     self.assertRaises(ValueError):
                 CACHE.require_retention_job()
