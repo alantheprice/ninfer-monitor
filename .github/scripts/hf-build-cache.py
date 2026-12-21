@@ -19,9 +19,11 @@ ROOT = 'github-actions/v2/iamwavecut/ninfer-all'
 # Retention owns both areas; archive-linux-artifact.py writes the second one.
 AREAS = {'github-actions': ROOT, 'native-artifacts': 'native-artifacts/v2/iamwavecut/ninfer-all'}
 MASTER = 'refs/heads/master'
+# The repo's default branch; the prune path keys off it (unrelated restore logic keeps MASTER).
+DEFAULT = 'refs/heads/unified/main'
 MANIFEST = 'snapshot.json'
 STALE_SECONDS = 3 * 24 * 3600
-# A merged branch's snapshots seed master's first build of the merge, which can wait in the queue.
+# A merged branch's snapshots seed unified/main's first build of the merge, which can wait in the queue.
 MERGED_SECONDS = 24 * 3600
 MERGE_SUBJECT = re.compile(r'Merge pull request #\d+ from ([^/\s]+)/(\S+)$')
 
@@ -291,13 +293,13 @@ def prune(api, live_refs, dry_run=False, now=None):
 
     Each area holds <branch key>/<family or artifact kind>/ slots. A branch's artifact backups go
     once the branch is merged or deleted, its compiler caches MERGED_SECONDS after their last write
-    then, and both STALE_SECONDS after the branch's last write. On a kept branch, master
+    then, and both STALE_SECONDS after the branch's last write. On a kept branch, unified/main
     included, a slot goes once it lags the branch's newest write by STALE_SECONDS: renamed
     families and retired Toolkits receive no writes. Earlier layouts of an area go STALE_SECONDS
     after their last writer.
     """
     now = time.time() if now is None else now
-    live = {ref_key(ref) for ref in (MASTER, *live_refs)}
+    live = {ref_key(ref) for ref in (DEFAULT, *live_refs)}
     slots = {}
     for area, root in AREAS.items():
         for entry in api.list_bucket_tree(BUCKET, prefix=area + '/', recursive=True):
@@ -322,9 +324,9 @@ def prune(api, live_refs, dry_run=False, now=None):
         if name is None:
             reason = 'earlier-layout' if latest < now - STALE_SECONDS else None
         elif key not in live:
-            # Compiler caches of a merged branch seed master's build of the merge; backups do not.
+            # Compiler caches of a merged branch seed unified/main's build of the merge; backups do not.
             reason = 'merged-or-deleted-branch' if root != ROOT or latest < now - MERGED_SECONDS else None
-        elif key != ref_key(MASTER) and latest < now - STALE_SECONDS:
+        elif key != ref_key(DEFAULT) and latest < now - STALE_SECONDS:
             reason = 'idle-branch'
         else:
             reason = 'superseded' if written[slot] < latest - STALE_SECONDS else None
@@ -398,10 +400,10 @@ def require_cache_writer(family, ref):
 
 
 def require_retention_job():
-    """Only master's retention workflow deletes shared state; a maintainer may run it locally."""
+    """Only unified/main's retention workflow deletes shared state; a maintainer may run it locally."""
     if os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_WORKFLOW_REF') != \
-            'iamwavecut/ninfer-all/.github/workflows/build-cache-retention.yml@refs/heads/master':
-        raise ValueError('Only the master retention workflow may delete shared caches')
+            'iamwavecut/ninfer-all/.github/workflows/build-cache-retention.yml@' + DEFAULT:
+        raise ValueError('Only the unified/main retention workflow may delete shared caches')
 
 
 def main():
@@ -433,7 +435,7 @@ def main():
     need.add_argument('--required', action='store_true')
     cleaner = actions.add_parser('prune', help='Delete caches and backups that no current build reads')
     cleaner.add_argument('--live-refs', type=Path, required=True,
-                         help='File naming one unmerged branch ref per line; master is always kept')
+                         help='File naming one unmerged branch ref per line; unified/main is always kept')
     cleaner.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     optional = args.action == 'restore' and args.optional
