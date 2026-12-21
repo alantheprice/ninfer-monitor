@@ -14,6 +14,11 @@ import threading
 
 import hf_client
 
+
+class ConfigError(ValueError):
+    """A validation failure: caller or artifact is malformed. Message is safe to print."""
+
+
 BUCKET = 'WaveCut/ninfer-cache'
 ROOT = 'github-actions/v2/iamwavecut/ninfer-all'
 # Retention owns both areas; archive-linux-artifact.py writes the second one.
@@ -39,7 +44,7 @@ def ref_key(ref):
 
 def prefix(family, ref):
     if not re.fullmatch(r'[a-zA-Z0-9_.-]+', family):
-        raise ValueError('Invalid cache family')
+        raise ConfigError('Invalid cache family')
     return f'{ROOT}/{ref_key(ref)}/{family}'
 
 
@@ -54,7 +59,7 @@ def unpack(archive, directory, over=None):
             path = PurePosixPath(item.name)
             if path.is_absolute() or '..' in path.parts or '\\' in item.name or ':' in item.name or \
                     not (item.isdir() or item.isfile()):
-                raise ValueError('Invalid cache archive member')
+                raise ConfigError('Invalid cache archive member')
             # Snapshots restored into one directory overlap: a Windows shard that started from the
             # aggregate still holds its copies of other shards' entries. A file at least as new as
             # the member stays, so an old copy of a ccache manifest cannot replace the one its
@@ -167,13 +172,13 @@ def current(api, base, work):
     item = json.loads(local.read_text())
     if item['schema'] != 2 or not re.fullmatch(r'[0-9a-f]{64}', item['sha256']) or \
             item['archive'] != f"{base}/{item['sha256']}.tar":
-        raise ValueError('Invalid cache manifest')
+        raise ConfigError('Invalid cache manifest')
     return item
 
 
 def save(api, directory, family, ref, verify=False, baseline=None):
     if not directory.is_dir():
-        raise ValueError('Cache directory is missing')
+        raise ConfigError('Cache directory is missing')
     base = prefix(family, ref)
     with writer_lock(directory), tempfile.TemporaryDirectory(dir=directory.parent) as temporary:
         work = Path(temporary)
@@ -188,7 +193,7 @@ def save(api, directory, family, ref, verify=False, baseline=None):
         # With a baseline, an empty archive says that every file the build holds is in the
         # snapshot the baseline came from: a package job that requires this family finds it.
         if not count and baseline is None:
-            raise ValueError('Refusing to replace a checkpoint with an empty cache')
+            raise ConfigError('Refusing to replace a checkpoint with an empty cache')
         sha256 = digest(archive)
         item = {'schema': 2, 'family': family, 'ref': ref,
                 'archive': f'{base}/{sha256}.tar', 'sha256': sha256,
@@ -201,12 +206,12 @@ def save(api, directory, family, ref, verify=False, baseline=None):
             api.batch_bucket_files(BUCKET, add=[(archive, item['archive'])])
             stored = list(api.get_bucket_paths_info(BUCKET, [item['archive']]))
         if len(stored) != 1 or stored[0].size != item['bytes']:
-            raise ValueError('Uploaded cache size differs')
+            raise ConfigError('Uploaded cache size differs')
         if verify:
             check = work / 'check.tar'
             api.download_bucket_files(BUCKET, files=[(item['archive'], check)], raise_on_missing_files=True)
             if digest(check) != item['sha256']:
-                raise ValueError('Uploaded cache checksum differs')
+                raise ConfigError('Uploaded cache checksum differs')
         # Publish metadata only after the archive is available. Until then readers keep the
         # previous archive, which an interrupted upload leaves in place.
         metadata = work / MANIFEST
@@ -232,7 +237,7 @@ def fetch(api, base, item, directory, work, over=None):
         try:
             api.download_bucket_files(BUCKET, files=[(item['archive'], archive)], raise_on_missing_files=True)
             if archive.stat().st_size != item['bytes'] or digest(archive) != item['sha256']:
-                raise ValueError('Cache checksum differs')
+                raise ConfigError('Cache checksum differs')
             unpack(archive, directory, over)
         except Exception as error:
             print(json.dumps({'state': 'checkpoint-rejected', 'error': type(error).__name__}), flush=True)
@@ -265,7 +270,7 @@ def restore(api, directory, family, ref, required=False, fallback_families=(), e
                 restored = True
                 break
         if had_snapshots and not restored:
-            raise ValueError('No verified cache checkpoint exists')
+            raise ConfigError('No verified cache checkpoint exists')
         for extra in dict.fromkeys(extra_refs):
             if extra in (ref, MASTER):
                 continue
@@ -279,11 +284,11 @@ def restore(api, directory, family, ref, required=False, fallback_families=(), e
     # still decide which restored entries are valid under the current toolchain.
     for fallback in dict.fromkeys(fallback_families):
         if fallback == family:
-            raise ValueError('A cache family cannot fall back to itself')
+            raise ConfigError('A cache family cannot fall back to itself')
         if restore(api, directory, fallback, ref, extra_refs=extra_refs, over=over):
             return True
     if required:
-        raise ValueError('No verified cache checkpoint exists')
+        raise ConfigError('No verified cache checkpoint exists')
     print(json.dumps({'state':'cold', 'family':family}), flush=True)
     return False
 
@@ -382,28 +387,28 @@ def require_cache_writer(family, ref):
         if (ref != ci_target_ref() or os.environ.get('GITHUB_JOB') != 'cuda' or
                 not family.startswith('ci-linux-cuda-') or
                 not os.environ.get('GITHUB_RUN_ID', '').isdecimal()):
-            raise ValueError("CI may save only its own family for the branch it builds")
+            raise ConfigError("CI may save only its own family for the branch it builds")
         return
     bootstrap = workflow == 'iamwavecut/ninfer-all/.github/workflows/linux-cache-bootstrap.yml'
     if ((workflow != 'iamwavecut/ninfer-all/.github/workflows/native-release.yml' and not bootstrap) or
             os.environ.get('GITHUB_EVENT_NAME') not in ('push', 'workflow_dispatch') or
             not ref.startswith('refs/heads/') or ref != os.environ.get('GITHUB_REF') or
             not os.environ.get('GITHUB_RUN_ID', '').isdecimal()):
-        raise ValueError('Only a native artifact build may save shared caches')
+        raise ConfigError('Only a native artifact build may save shared caches')
     job = os.environ.get('GITHUB_JOB')
     if bootstrap and (job != 'linux' or not family.startswith('native-linux-cuda-') or
                       not family.endswith('-shared-v1')):
-        raise ValueError('Bootstrap may write only the shared Linux artifact cache')
+        raise ConfigError('Bootstrap may write only the shared Linux artifact cache')
     if not ((job == 'linux' and family.startswith('native-linux-cuda-')) or
             (job == 'windows' and family.startswith(('native-windows-cuda-', 'vcpkg-')))):
-        raise ValueError('Cache family does not belong to this native job')
+        raise ConfigError('Cache family does not belong to this native job')
 
 
 def require_retention_job():
     """Only unified/main's retention workflow deletes shared state; a maintainer may run it locally."""
     if os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_WORKFLOW_REF') != \
             'iamwavecut/ninfer-all/.github/workflows/build-cache-retention.yml@' + DEFAULT:
-        raise ValueError('Only the unified/main retention workflow may delete shared caches')
+        raise ConfigError('Only the unified/main retention workflow may delete shared caches')
 
 
 def main():
@@ -443,7 +448,7 @@ def main():
         require_retention_job()
         live_refs = [line.strip() for line in args.live_refs.read_text().splitlines() if line.strip()]
         if any(not ref.startswith('refs/heads/') for ref in live_refs):
-            raise ValueError('Live refs must be branches')
+            raise ConfigError('Live refs must be branches')
     else:
         args.directory = args.directory.expanduser()
         ref = os.environ['GITHUB_REF']
@@ -459,10 +464,10 @@ def main():
             extra_refs.append(merged)
     try:
         if not os.environ.get('HF_TOKEN'):
-            raise ValueError('HF cache credential is not configured')
+            raise ConfigError('HF cache credential is not configured')
         api = hf_client.open_api()
         if api.bucket_info(BUCKET).private is not True:
-            raise ValueError('Build cache bucket must be private')
+            raise ConfigError('Build cache bucket must be private')
         if args.action == 'save':
             baseline = read_baseline(args.exclude_baseline) if args.exclude_baseline else None
             save(api, args.directory, args.family, ref, args.verify_upload, baseline)
@@ -487,15 +492,30 @@ def heartbeat(done):
         print('HF cache transfer or verification is still running.', flush=True)
 
 
+def fatal(error):
+    # The script's own validation failures carry their reason in the message and no signed URLs;
+    # transport and upstream errors are not ours to print.
+    if isinstance(error, ConfigError):
+        print(f'::error::HF cache operation failed ({error})', flush=True)
+    else:
+        print(f'::error::HF cache operation failed ({type(error).__name__})', flush=True)
+    return 1
+
+
+def run():
+    try:
+        main()
+    except Exception as error:
+        return fatal(error)
+    return 0
+
+
 if __name__ == '__main__':
     hf_client.throttle_progress()
     done = threading.Event()
     threading.Thread(target=heartbeat, args=(done,), daemon=True).start()
     try:
-        main()
-    except Exception as error:
-        # Transport exceptions can contain signed URLs. Keep them out of public CI logs.
-        print(f'::error::HF cache operation failed ({type(error).__name__})', flush=True)
-        sys.exit(1)
+        code = run()
     finally:
         done.set()
+    sys.exit(code)

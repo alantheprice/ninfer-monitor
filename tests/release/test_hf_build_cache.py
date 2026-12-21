@@ -68,13 +68,17 @@ class CheckpointTests(unittest.TestCase):
         self.bucket = Bucket()
         self.ref = 'refs/heads/build/windows-release'
         self.family = 'linux-cuda-13.4.3'
+        self._restore_count = 0
 
     def save(self, content):
         (self.source / 'object').write_text(content)
         CACHE.save(self.bucket, self.source, self.family, self.ref, verify=True)
 
     def restored(self):
-        target = self.root / 'restored'
+        # A fresh target each time: the tar member mtime has one second of resolution, so in a
+        # shared directory a restore of an older archive must be able to see the file already there.
+        target = self.root / f'restored-{self._restore_count}'
+        self._restore_count += 1
         self.assertTrue(CACHE.restore(self.bucket, target, self.family, self.ref, required=True))
         return (target / 'object').read_text()
 
@@ -545,6 +549,32 @@ class CacheOwnershipTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 5)
         self.assertIn('ConnectionError', output.getvalue())
         self.assertNotIn('secret-signed-url', output.getvalue())
+
+    def test_fatal_prints_only_the_scripts_own_reason(self):
+        # The script's own validation failures (ConfigError) print their message; transport and
+        # upstream errors print only the exception type, so no signed URL or upstream text reaches
+        # the public CI log.
+        for exception, shown, hidden in (
+                (CACHE.ConfigError('HF cache credential is not configured'), 'credential', None),
+                (ValueError('https://secret-signed-url.invalid'), None, 'secret-signed-url'),
+                (ConnectionError('https://secret-signed-url.invalid'), None, 'secret-signed-url'),
+                (RuntimeError('upstream text'), None, 'upstream text')):
+            with self.subTest(type=type(exception).__name__):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    code = CACHE.fatal(exception)
+                self.assertEqual(code, 1)
+                if hidden is None:
+                    self.assertIn(shown, output.getvalue())
+                else:
+                    self.assertNotIn(hidden, output.getvalue())
+                    self.assertIn(type(exception).__name__, output.getvalue())
+
+    def test_run_returns_zero_on_success_and_one_on_failure(self):
+        with patch.object(CACHE, 'main', return_value=None):
+            self.assertEqual(CACHE.run(), 0)
+        with patch.object(CACHE, 'main', side_effect=CACHE.ConfigError('bad family')):
+            self.assertEqual(CACHE.run(), 1)
 
     def test_pr_reads_target_branch_without_modifying_bucket(self):
         with tempfile.TemporaryDirectory() as directory:
