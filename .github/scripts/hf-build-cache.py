@@ -493,6 +493,10 @@ if __name__ == '__main__':
     threading.Thread(target=heartbeat, args=(done,), daemon=True).start()
     try:
         main()
+    except ValueError as error:
+        # Validation failures carry their reason in the message and no signed URLs.
+        print(f'::error::HF cache operation failed ({error})', flush=True)
+        sys.exit(1)
     except Exception as error:
         # Transport exceptions can contain signed URLs. Keep them out of public CI logs.
         print(f'::error::HF cache operation failed ({type(error).__name__})', flush=True)

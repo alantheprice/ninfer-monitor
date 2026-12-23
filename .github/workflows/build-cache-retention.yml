@@ -57,6 +57,12 @@ jobs:
           HF_HUB_DISABLE_TELEMETRY: '1'
           DRY_RUN: ${{ inputs.dry_run == true }}
         run: |
+          set -euo pipefail
+          if [[ -z "$HF_TOKEN" ]]; then
+            echo "::error::HF_BUILD_CACHE_TOKEN secret is not configured or blank: the prune step cannot read or delete the build cache bucket."
+            echo "Add it in Account → Secrets and variables → Actions → Secrets, then re-run this workflow."
+            exit 1
+          fi
           args=(prune --live-refs live-refs.txt)
           [[ "$DRY_RUN" != true ]] || args+=(--dry-run)
           python3.11 .github/scripts/hf-build-cache.py "${args[@]}"
